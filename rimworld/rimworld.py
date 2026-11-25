@@ -30,6 +30,10 @@ GAME_NOT_REACHABLE = 2
 
 def rimworld_exec(args: list[str], label: str, quiet_if_no_game: bool = False):
     """Runs rimworld-exec without blocking Talon, and shows any message it prints."""
+    if not (DOTNET.exists() and RIMWORLD_EXEC.exists()):
+        if not quiet_if_no_game:
+            app.notify("RimWorld", "rimworld-exec is not installed on this computer.")
+        return
     process = subprocess.Popen(
         [str(DOTNET), str(RIMWORLD_EXEC), *args],
         stdout=subprocess.PIPE,
