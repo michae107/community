@@ -1,4 +1,5 @@
 tag: user.find
+and not app: vscode
 -
 hunt this: edit.find()
 hunt this (pace | paste):

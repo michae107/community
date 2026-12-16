@@ -227,6 +227,7 @@ class HuntController implements vscode.Disposable {
         }));
 
         this.register('hunt.search', (query?: unknown) => this.newSearch(query));
+        this.register('hunt.searchSelection', () => this.searchSelection());
         this.register('hunt.refresh', () => this.refresh());
         this.register('hunt.clear', () => this.clear());
         this.register('hunt.openResult', (value?: unknown) => this.openResult(value, false));
@@ -329,6 +330,15 @@ class HuntController implements vscode.Disposable {
             return;
         }
         await this.runSearch(query);
+    }
+
+    private async searchSelection(): Promise<void> {
+        const selected = this.selectedText();
+        if (selected) {
+            await this.runSearch(selected);
+            return;
+        }
+        await this.newSearch();
     }
 
     private async refresh(): Promise<void> {

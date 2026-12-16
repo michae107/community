@@ -3,6 +3,10 @@ app: vscode
 # Focus whichever Hunt screen is showing: search box or results.
 bar hunt: user.vscode("hunt.focus")
 
+hunt (this | all): user.run_rpc_command("hunt.searchSelection")
+hunt (this | all) (pace | paste): user.run_rpc_command("hunt.search", clip.text())
+hunt (this | all) <user.text>: user.run_rpc_command("hunt.search", text)
+
 hunt <user.letters>: user.run_rpc_command("hunt.openResult", letters)
 hunt side <user.letters>: user.run_rpc_command("hunt.openResultToSide", letters)
 hunt copy <user.letters>: user.run_rpc_command("hunt.copyResult", letters)

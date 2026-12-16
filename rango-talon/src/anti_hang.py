@@ -49,6 +49,10 @@ PROTOCOL_TARGETS = frozenset(
     ("TARGETS", "TIMESTAMP", "MULTIPLE", "SAVE_TARGETS", "DELETE", "INSERT_PROPERTY", "INSERT_SELECTION")
 )
 SAVE_TOTAL_TIMEOUT_SECONDS = 1.5
+# xclip reads large data in INCR chunks and takes any property change on its window
+# for the next chunk; KDE stamps _KDE_NET_WM_USER_CREATION_TIME on every new window,
+# so now and then xclip ends a read with 0 bytes. An empty read is retried.
+SAVE_EMPTY_READ_ATTEMPTS = 4
 SAVE_MAXIMUM_BYTES = 64 * 1024 * 1024
 OWNER_HELPER = Path(__file__).resolve().parent.parent / ".helpers" / "clipboard_owner.py"
 OWNER_PYTHON = "/usr/bin/python3"
@@ -145,11 +149,14 @@ def save_clipboard(
     for target in dict.fromkeys(targets):
         if target in PROTOCOL_TARGETS:
             continue
-        remaining = min(SAVE_READ_TIMEOUT_SECONDS, deadline - clock())
-        result = _run_bounded((*XCLIP_BASE, "-t", target, "-out"), remaining, runner=runner)
-        if result is None:
-            raise ClipboardOwnerNotResponding(f"Clipboard owner did not send {target}.")
-        if result.returncode != 0:
+        for _attempt in range(SAVE_EMPTY_READ_ATTEMPTS):
+            remaining = min(SAVE_READ_TIMEOUT_SECONDS, deadline - clock())
+            result = _run_bounded((*XCLIP_BASE, "-t", target, "-out"), remaining, runner=runner)
+            if result is None:
+                raise ClipboardOwnerNotResponding(f"Clipboard owner did not send {target}.")
+            if result.returncode != 0 or result.stdout:
+                break
+        if result.returncode != 0 or not result.stdout:
             continue
         total += len(result.stdout)
         if total > SAVE_MAXIMUM_BYTES:
@@ -252,14 +259,46 @@ def write_clipboard_text_confirmed(
     raise TimeoutError("The Rango request never appeared on the clipboard.")
 
 
+class CopiedDuringCommand:
+    """Watches the clipboard while Rango waits for its response.
+
+    Anything that is neither Rango's request nor a response was copied by the
+    command itself (a page's Copy button the click pressed). The extension's
+    response then lands on top of it, so it is snapshotted here, once, to be put
+    back instead of the clipboard from before the command.
+    """
+
+    def __init__(self, request: str, save: Callable[[], dict[str, bytes] | None] = save_clipboard):
+        self.request = request
+        self.formats: dict[str, bytes] | None = None
+        self._save = save
+
+    def __call__(self, text: str | None) -> None:
+        if self.formats is not None or is_rango_message(text, self.request):
+            return
+        try:
+            snapshot = self._save()
+        except ClipboardOwnerNotResponding:
+            return
+        if not snapshot:
+            return
+        # A read that failed for a moment while Rango's own message was still there.
+        snapshot_text = next((snapshot[target] for target in TEXT_TARGETS if target in snapshot), None)
+        if snapshot_text is not None and is_rango_message(snapshot_text.decode("utf-8", "replace"), self.request):
+            return
+        self.formats = snapshot
+
+
 def wait_for_json_response(
     read_text: Callable[[float], str | None],
     sleep: Callable[[float], None],
     *,
     deadline: float,
     clock: Callable[[], float] = time.perf_counter,
+    on_read: Callable[[str | None], None] | None = None,
 ) -> dict[str, Any]:
-    """Poll until a Rango response arrives, enforcing the deadline on all paths."""
+    """Poll until a Rango response arrives, enforcing the deadline on all paths.
+    `on_read` sees every clipboard text read (None when there is no text)."""
     sleep_time = 0.0005
     initial_raw_text: str | None = None
     captured_initial_value = False
@@ -269,6 +308,8 @@ def wait_for_json_response(
             raise TimeoutError("Timed out waiting for Rango response.")
 
         raw_text = read_text(deadline)
+        if on_read is not None:
+            on_read(raw_text)
         if not captured_initial_value:
             initial_raw_text = raw_text
             captured_initial_value = True

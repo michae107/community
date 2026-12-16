@@ -4,6 +4,7 @@ import logging
 import time
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+from collections.abc import Callable
 from typing import Any
 
 from talon import Module, actions, app, clip
@@ -13,6 +14,7 @@ from .anti_hang import (
     TEXT_TARGETS,
     WRITE_TIMEOUT_SECONDS,
     ClipboardOwnerNotResponding,
+    CopiedDuringCommand,
     is_rango_message,
     own_clipboard,
     read_process_text,
@@ -112,21 +114,27 @@ def _linux_round_trip(json_message: str, deadline: float) -> dict[str, Any]:
         logger.warning("clipboard_owner_not_responding detail=%s", error)
         saved = None
 
+    copied = CopiedDuringCommand(json_message)
     try:
         write_clipboard_text_confirmed(json_message, actions.sleep)
         actions.user.rango_type_hotkey()
-        return _read_json_response_until(deadline)
+        return _read_json_response_until(deadline, on_read=copied)
     finally:
-        _restore_clipboard(saved, json_message)
+        _restore_clipboard(saved, json_message, copied.formats)
 
 
-def _restore_clipboard(saved: dict[str, bytes] | None, request: str):
-    # Only put the old clipboard back over Rango's own message: if anything else
-    # copied during the command (a page's Copy button the click pressed), keep that.
+def _restore_clipboard(saved: dict[str, bytes] | None, request: str, copied: dict[str, bytes] | None):
+    # Only put a clipboard back over Rango's own message: something copied after
+    # the response stays as it is.
     current = read_process_text(time.perf_counter() + WRITE_TIMEOUT_SECONDS)
     if not is_rango_message(current, request):
-        logger.info("clipboard_restore_skipped reason=changed_during_command")
+        logger.info("clipboard_restore_skipped reason=copied_after_response")
         return
+    # Something the command copied (a Copy button the click pressed) wins over
+    # the clipboard from before the command.
+    if copied is not None:
+        logger.info("clipboard_restore_copied_during_command targets=%s", ",".join(sorted(copied)))
+        saved = copied
     if saved is None:
         restored = write_clipboard(b"")
     else:
@@ -148,11 +156,14 @@ def set_clipboard_text(text: str):
     clip.set_text(text)
 
 
-def _read_json_response_until(deadline: float) -> dict[str, Any]:
+def _read_json_response_until(
+    deadline: float, on_read: Callable[[str | None], None] | None = None
+) -> dict[str, Any]:
     return wait_for_json_response(
         _read_clipboard_text,
         actions.sleep,
         deadline=deadline,
+        on_read=on_read,
     )
 
 

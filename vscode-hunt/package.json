@@ -24,6 +24,10 @@
         "icon": "$(search)"
       },
       {
+        "command": "hunt.searchSelection",
+        "title": "Hunt: Search Selection"
+      },
+      {
         "command": "hunt.refresh",
         "title": "Hunt: Refresh Results",
         "icon": "$(refresh)"
